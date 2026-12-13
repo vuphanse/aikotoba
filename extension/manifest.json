@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "aikotoba",
+  "version": "0.1.0",
+  "description": "Fill and save logins from aikotoba, your local password manager.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwLdyJDH2J9nnrJAyzEdGkrWalYuaNsUCrHfvHedIeLaRM5Bdbq4Nr88jX6vMwB9ykmK3YOip2odyH+bNOqLvIAwFBjNwUNlEjxuAwLUL7vimrS47y/tzSe6YNCrfcBO/CCshMSGh1W2kv1LkXi3OfIf/wKUJWjQ4H1nowwIA8ezoJPVblA6R1Fm7ivAcOaRrZa6yKKiWPV+GKyKW/GhngDrL6nINl2FozYCxlr/hlDovVDgHuMqdPegSrWIv86p7EPmiIyTTJonw0TDX5DU/0dKnAtehyxGAn8K/kiBl+iJQ6JxOfbu5yCCVgUXc1le9WquYLzsEEou8+AJ633dogwIDAQAB",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "aikotoba",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "storage",
+    "activeTab"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "lib/site.js",
+        "lib/detect.js",
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "frames/dropdown.html",
+        "frames/save.html"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}

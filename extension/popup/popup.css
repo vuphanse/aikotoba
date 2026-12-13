@@ -1,0 +1,14 @@
+html, body { overflow: auto; }
+body { width: 320px; border: 0; border-radius: 0; font-size: 13px; }
+.bar { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; font-weight: 600; font-size: 14px; }
+#app { padding: 4px 6px 8px; min-height: 60px; }
+#footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; padding: 8px 12px; }
+.code { font: 600 28px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 4px; text-align: center; margin: 8px 6px; }
+.login { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; }
+.login:hover { background: var(--hover); }
+.login .text { flex: 1; min-width: 0; }
+.login .title { font-weight: 600; display: flex; gap: 6px; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.login .sub { color: var(--muted); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.btn.small { padding: 4px 10px; }
+.generated { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; background: var(--hover); border-radius: 6px; padding: 8px; margin: 6px; user-select: all; }
+.ok { color: var(--accent); font-weight: 600; margin: 4px 6px; }
