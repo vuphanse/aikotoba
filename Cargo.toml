@@ -3,6 +3,7 @@ members = [
     "crates/aikotoba-core",
     "crates/aikotoba-agent",
     "crates/aikotoba-cli",
+    "crates/aikotoba-host",
 ]
 resolver = "2"
 
