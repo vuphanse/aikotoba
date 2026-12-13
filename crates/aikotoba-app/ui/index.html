@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>aikotoba</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body class="is-locked">
+  <header class="topbar" data-tauri-drag-region>
+    <button type="button" id="back-btn" class="icon-btn" title="Back (Esc)" aria-label="Back" hidden>‹</button>
+    <span id="view-title" class="view-title" data-tauri-drag-region></span>
+    <span class="spacer" data-tauri-drag-region></span>
+    <button type="button" id="pair-badge" class="pair-badge unlocked-only" hidden></button>
+    <span id="countdown" class="countdown unlocked-only" aria-live="off" hidden></span>
+    <button type="button" id="lock-btn" class="icon-btn unlocked-only" title="Lock (⌘L)" aria-label="Lock">Lock</button>
+    <button type="button" id="menu-btn" class="icon-btn unlocked-only" title="Menu" aria-label="Menu" aria-haspopup="menu" aria-expanded="false">⋯</button>
+    <div id="menu" class="menu" role="menu" hidden></div>
+  </header>
+  <main id="view" class="view-root"></main>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

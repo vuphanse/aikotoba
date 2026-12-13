@@ -649,6 +649,14 @@ impl Service {
         Ok(Reply::Copied { what, clear_after_seconds: self.settings.clipboard_clear_seconds })
     }
 
+    /// Put text the user generated or chose (a new password, a public key) on the clipboard,
+    /// to be cleared like a copied secret. Returns the seconds until it is cleared.
+    pub fn copy_text(&mut self, text: &str) -> std::result::Result<u32, String> {
+        self.clipboard.set(text)?;
+        self.copied = Some(CopiedSecret { value: Zeroizing::new(text.to_owned()), at: Instant::now() });
+        Ok(self.settings.clipboard_clear_seconds)
+    }
+
     // ----- browser pairing -----
 
     fn expire_pairings(&mut self) {

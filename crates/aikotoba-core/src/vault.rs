@@ -39,7 +39,7 @@ impl RecoveryPhrase {
 /// dropped; the key is wiped from memory on drop.
 pub struct Vault {
     path: PathBuf,
-    key: Key,
+    key: crypto::LockedKey,
     header: Header,
     entries: Vec<Entry>,
     browsers: Vec<BrowserClient>,
@@ -98,7 +98,7 @@ impl Vault {
         };
         let mut vault = Vault {
             path: path.to_path_buf(),
-            key: vault_key,
+            key: crypto::LockedKey::new(&vault_key),
             header,
             entries: Vec::new(),
             browsers: Vec::new(),
@@ -138,7 +138,7 @@ impl Vault {
         }
         Ok(Vault {
             path: path.to_path_buf(),
-            key,
+            key: crypto::LockedKey::new(&key),
             header: parsed.header,
             entries: payload.entries,
             browsers: payload.browsers,

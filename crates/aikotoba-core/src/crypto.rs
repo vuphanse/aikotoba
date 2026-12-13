@@ -21,6 +21,45 @@ pub const NONCE_LEN: usize = 24;
 /// A 256-bit key that is wiped from memory when dropped.
 pub type Key = Zeroizing<[u8; KEY_LEN]>;
 
+/// A key on its own heap allocation that is kept out of swap (`mlock`) where the OS allows
+/// it, and wiped and unlocked when dropped. Used for the vault key, which lives as long as
+/// the vault is open.
+pub struct LockedKey(Box<Zeroizing<[u8; KEY_LEN]>>);
+
+impl LockedKey {
+    pub fn new(bytes: &[u8; KEY_LEN]) -> Self {
+        let mut b = Box::new(Zeroizing::new([0u8; KEY_LEN]));
+        #[cfg(unix)]
+        // SAFETY: the pointer and length describe the boxed array, which stays at this
+        // address until Drop unlocks it. A failure (limits) only means it may be swapped.
+        unsafe {
+            libc::mlock(b.as_ptr() as *const libc::c_void, KEY_LEN);
+        }
+        b.copy_from_slice(bytes);
+        LockedKey(b)
+    }
+}
+
+impl std::ops::Deref for LockedKey {
+    type Target = Key;
+    fn deref(&self) -> &Key {
+        &self.0
+    }
+}
+
+impl Drop for LockedKey {
+    fn drop(&mut self) {
+        // Zeroizing wipes the bytes when the box is freed; unlock the page first.
+        use zeroize::Zeroize;
+        self.0.zeroize();
+        #[cfg(unix)]
+        // SAFETY: same region as in `new`.
+        unsafe {
+            libc::munlock(self.0.as_ptr() as *const libc::c_void, KEY_LEN);
+        }
+    }
+}
+
 /// Argon2id cost parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KdfParams {
