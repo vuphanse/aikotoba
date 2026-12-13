@@ -87,6 +87,21 @@ impl Entry {
 pub(crate) struct Payload {
     pub schema: u32,
     pub entries: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub browsers: Vec<BrowserClient>,
+}
+
+/// A browser extension the user paired with this vault. Only a hash of its token is kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserClient {
+    /// Random id the extension chose.
+    pub id: String,
+    /// A name for the user, such as "Chrome on vpmac".
+    pub name: String,
+    /// SHA-256 of the extension's token, hex.
+    pub token_sha256: String,
+    /// Unix seconds.
+    pub added: u64,
 }
 
 /// Fields for a new entry.

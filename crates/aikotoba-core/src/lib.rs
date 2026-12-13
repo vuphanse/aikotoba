@@ -26,5 +26,5 @@ pub use generator::{GeneratorOptions, PassphraseOptions};
 pub use import::{ConflictPolicy, ImportReport, ImportedLogin};
 pub use matching::{Match, Site};
 pub use rules::PasswordRules;
-pub use model::{Entry, EntryKind, EntryUpdate, NewEntry};
+pub use model::{Attachment, BrowserClient, Entry, EntryKind, EntryUpdate, NewEntry};
 pub use vault::{RecoveryPhrase, Vault};

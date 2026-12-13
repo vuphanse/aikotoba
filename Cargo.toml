@@ -1,5 +1,9 @@
 [workspace]
-members = ["crates/aikotoba-core", "crates/aikotoba-cli"]
+members = [
+    "crates/aikotoba-core",
+    "crates/aikotoba-agent",
+    "crates/aikotoba-cli",
+]
 resolver = "2"
 
 [workspace.package]

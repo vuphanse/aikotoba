@@ -12,7 +12,7 @@ use crate::error::{Error, Result};
 use crate::format::{self, device_slot_aad, Header, KeySlot, SLOT_PASSWORD_AAD, SLOT_RECOVERY_AAD};
 use crate::import::{ConflictPolicy, ImportReport, ImportedLogin};
 use crate::matching::{Match, Site};
-use crate::model::{Attachment, Entry, EntryKind, EntryUpdate, NewEntry, Payload, SCHEMA_VERSION};
+use crate::model::{Attachment, BrowserClient, Entry, EntryKind, EntryUpdate, NewEntry, Payload, SCHEMA_VERSION};
 use crate::store::{self, VaultLock};
 
 /// How many previous versions of the vault file to keep in `backups/`.
@@ -42,6 +42,7 @@ pub struct Vault {
     key: Key,
     header: Header,
     entries: Vec<Entry>,
+    browsers: Vec<BrowserClient>,
     _lock: VaultLock,
 }
 
@@ -100,6 +101,7 @@ impl Vault {
             key: vault_key,
             header,
             entries: Vec::new(),
+            browsers: Vec::new(),
             _lock: lock,
         };
         vault.save()?;
@@ -139,6 +141,7 @@ impl Vault {
             key,
             header: parsed.header,
             entries: payload.entries,
+            browsers: payload.browsers,
             _lock: lock,
         })
     }
@@ -204,6 +207,27 @@ impl Vault {
         self.save()
     }
 
+    /// Check a master password against this open vault without reopening the file.
+    pub fn check_password(&self, password: &str) -> Result<()> {
+        let (salt, kdf, wrapped) = self
+            .header
+            .slots
+            .iter()
+            .find_map(|s| match s {
+                KeySlot::Password { salt, kdf, wrapped } => Some((*salt, *kdf, wrapped.clone())),
+                _ => None,
+            })
+            .ok_or_else(|| Error::Corrupt("no password key slot".into()))?;
+        let kek = crypto::derive_key(password.as_bytes(), &salt, &kdf)?;
+        let raw =
+            crypto::open(&kek, SLOT_PASSWORD_AAD, &wrapped).map_err(|_| Error::WrongPassword)?;
+        if raw.as_slice() == self.key.as_ref() {
+            Ok(())
+        } else {
+            Err(Error::WrongPassword)
+        }
+    }
+
     /// The Argon2id settings of the master-password slot.
     pub fn password_kdf(&self) -> Option<KdfParams> {
         self.header.slots.iter().find_map(|s| match s {
@@ -218,6 +242,7 @@ impl Vault {
         let payload = Payload {
             schema: SCHEMA_VERSION,
             entries: self.entries.clone(),
+            browsers: self.browsers.clone(),
         };
         let mut plaintext = Zeroizing::new(Vec::new());
         ciborium::into_writer(&payload, &mut *plaintext)
@@ -669,5 +694,80 @@ impl Vault {
             report.added += 1;
         }
         Ok(report)
+    }
+
+    /// What [`Vault::import`] would do with these logins, without changing the vault.
+    pub fn preview_import(&self, logins: &[ImportedLogin], policy: ConflictPolicy) -> Result<ImportReport> {
+        let mut report = ImportReport::default();
+        let key_of = |url: Option<&str>, user: Option<&str>| -> String {
+            let site = url
+                .and_then(Site::parse)
+                .map(|s| s.host)
+                .unwrap_or_else(|| url.unwrap_or("").to_lowercase());
+            format!("{site}\u{0}{}", user.unwrap_or("").to_lowercase())
+        };
+        // (key, password, label) for every login: the vault's, then rows "added" so far.
+        let mut known: Vec<(String, Zeroizing<String>, String)> = Vec::new();
+        for e in self.entries.iter().filter(|e| e.kind == EntryKind::Login) {
+            let label = match &e.username {
+                Some(u) => format!("{} ({u})", e.title),
+                None => e.title.clone(),
+            };
+            let pw = self.reveal_secret(e)?.unwrap_or_default();
+            known.push((key_of(e.url.as_deref(), e.username.as_deref()), pw, label));
+        }
+        for login in logins {
+            if login.password.is_empty() {
+                report.empty += 1;
+                continue;
+            }
+            let k = key_of(login.url.as_deref(), login.username.as_deref());
+            let same_key: Vec<usize> = (0..known.len()).filter(|&i| known[i].0 == k).collect();
+            if same_key.iter().any(|&i| known[i].1.as_str() == login.password.as_str()) {
+                report.duplicates += 1;
+                continue;
+            }
+            let label = match &login.username {
+                Some(u) => format!("{} ({u})", login.title),
+                None => login.title.clone(),
+            };
+            match (same_key.first(), policy) {
+                (Some(&i), ConflictPolicy::Skip) => report.conflicts.push(known[i].2.clone()),
+                (Some(&i), ConflictPolicy::Replace) => {
+                    known[i].1 = login.password.clone();
+                    report.replaced += 1;
+                }
+                (Some(&i), ConflictPolicy::KeepBoth) => {
+                    report.conflicts.push(known[i].2.clone());
+                    known.push((k, login.password.clone(), label));
+                    report.added += 1;
+                }
+                (None, _) => {
+                    known.push((k, login.password.clone(), label));
+                    report.added += 1;
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    // ----- paired browser extensions -----
+
+    /// Browser extensions paired with this vault.
+    pub fn browser_clients(&self) -> &[BrowserClient] {
+        &self.browsers
+    }
+
+    /// Add or replace a paired browser extension (not saved until [`Vault::save`]).
+    pub fn add_browser_client(&mut self, client: BrowserClient) {
+        self.browsers.retain(|c| c.id != client.id);
+        self.browsers.push(client);
+    }
+
+    /// Forget a paired browser extension (not saved until [`Vault::save`]).
+    pub fn remove_browser_client(&mut self, id: &str) -> bool {
+        let before = self.browsers.len();
+        self.browsers.retain(|c| c.id != id);
+        self.browsers.len() != before
     }
 }

@@ -10,7 +10,11 @@ const MASTER: &str = "correct horse battery staple";
 
 fn aiko(vault: &Path) -> Command {
     let mut cmd = Command::cargo_bin("aiko").unwrap();
-    cmd.arg("--vault").arg(vault).env_remove("AIKOTOBA_VAULT");
+    cmd.arg("--vault")
+        .arg(vault)
+        .env_remove("AIKOTOBA_VAULT")
+        .env_remove("AIKOTOBA_SOCKET")
+        .env("AIKOTOBA_CLIPBOARD", "memory");
     cmd
 }
 
