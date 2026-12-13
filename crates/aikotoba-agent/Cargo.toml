@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "aikotoba-agent"
 description = "The aikotoba agent: keeps the vault unlocked for the CLI, the menu-bar app and the browser"
 version.workspace = true

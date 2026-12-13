@@ -1,4 +1,5 @@
 [package]
+publish = false
 description = "Core library for aikotoba: vault format, encryption, search and password generation"
 name = "aikotoba-core"
 version.workspace = true
