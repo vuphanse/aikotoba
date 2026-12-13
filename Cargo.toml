@@ -17,8 +17,6 @@ license = "MIT OR Apache-2.0"
 # Argon2 is unusably slow without optimisation; keep it fast in dev and test builds too.
 [profile.dev.package.argon2]
 opt-level = 3
-[profile.dev.package.blake2]
-opt-level = 3
 
 [profile.release]
 lto = true

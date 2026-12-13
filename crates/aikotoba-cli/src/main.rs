@@ -103,6 +103,11 @@ enum Command {
         #[command(subcommand)]
         source: ImportSource,
     },
+    /// Export everything to another password manager's format
+    Export {
+        #[command(subcommand)]
+        format: ExportFormat,
+    },
     /// Find reused, weak and duplicate passwords
     Audit,
     /// Run a command with secrets from the vault in environment variables
@@ -460,6 +465,15 @@ struct RunArgs {
     /// The command to run, after `--`
     #[arg(last = true, required = true)]
     command: Vec<String>,
+}
+
+#[derive(Subcommand)]
+enum ExportFormat {
+    /// A KeePass (KDBX 4) file, which KeePassXC and other KeePass apps open
+    Kdbx {
+        /// The file to create (it must not exist yet)
+        file: PathBuf,
+    },
 }
 
 // ---------- input ----------
@@ -1485,6 +1499,32 @@ fn cmd_settings(path: &Path, args: SettingsArgs) -> Result<()> {
     Ok(())
 }
 
+fn cmd_export_kdbx(path: &Path, file: PathBuf) -> Result<()> {
+    let file = if file.is_absolute() { file } else { std::env::current_dir()?.join(file) };
+    if file.exists() {
+        bail!("{} already exists; choose a new file name", file.display());
+    }
+    let mut b = Backend::connect(path)?;
+    let master = read_secret("Master password: ")?;
+    if b.status()?.locked {
+        b.call(Request::Unlock { password: Secret::new(master.as_str()) })?;
+    }
+    let export = read_new_secret("Password for the KeePass file (12+ characters): ", 12)?;
+    let reply = b.call(Request::ExportKdbx {
+        path: file.to_string_lossy().into_owned(),
+        master_password: Secret::from(master),
+        export_password: Secret::from(export),
+    })?;
+    match reply {
+        Reply::Exported { entries, attachments } => {
+            eprintln!("Wrote {entries} entries and {attachments} attachments to {}.", file.display());
+            eprintln!("The file holds every secret in readable form once opened: keep it safe, and delete it when you are done.");
+            Ok(())
+        }
+        other => Err(unexpected(other)),
+    }
+}
+
 fn cmd_passwd(path: &Path) -> Result<()> {
     let mut b = Backend::connect(path)?;
     let current = read_secret("Current master password: ")?;
@@ -1545,6 +1585,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Rm { query, yes } => cmd_rm(&path, query, yes),
         Command::Gen(a) => cmd_gen(a),
         Command::Import { source: ImportSource::Google(a) } => cmd_import_google(&path, a),
+        Command::Export { format: ExportFormat::Kdbx { file } } => cmd_export_kdbx(&path, file),
         Command::Audit => cmd_audit(&path),
         Command::Run(a) => cmd_run(&path, a),
         Command::Attach { action } => cmd_attach(&path, action),

@@ -317,3 +317,37 @@ fn install_host_writes_manifest() {
     assert!(origin.starts_with("chrome-extension://") && origin.ends_with('/'), "{origin}");
     aiko(&vault).args(["browser", "install-host", "--extension-id", "nope"]).assert().failure();
 }
+
+#[test]
+fn export_kdbx_opens_in_keepass() {
+    let (dir, vault) = new_vault();
+    aiko(&vault)
+        .args(["add", "GitHub", "--url", "https://github.com", "-u", "vu"])
+        .write_stdin(format!("{MASTER}\ngh-password-123\n"))
+        .assert()
+        .success();
+    let out = dir.path().join("backup.kdbx");
+    aiko(&vault)
+        .args(["export", "kdbx"])
+        .arg(&out)
+        .write_stdin(format!("{MASTER}\nkeepass-export-pw\n"))
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Wrote 1 entries"));
+    let bytes = fs::read(&out).unwrap();
+    let db = keepass::Database::parse(&bytes, keepass::DatabaseKey::new().with_password("keepass-export-pw")).unwrap();
+    let root = db.root();
+    let logins = root.group_by_name("Logins").unwrap();
+    let e = logins.entry_by_name("GitHub").unwrap();
+    assert_eq!(e.get_password(), Some("gh-password-123"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    // It never overwrites a file, and a wrong master password writes nothing.
+    aiko(&vault).args(["export", "kdbx"]).arg(&out).write_stdin(format!("{MASTER}\nkeepass-export-pw\n")).assert().failure();
+    let other = dir.path().join("other.kdbx");
+    aiko(&vault).args(["export", "kdbx"]).arg(&other).write_stdin("wrong master pw\nkeepass-export-pw\n").assert().failure();
+    assert!(!other.exists());
+}

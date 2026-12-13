@@ -414,6 +414,23 @@ impl Service {
                 v.change_password(&new_password, kdf).map_err(core_error)?;
                 Ok(Reply::Ok)
             }
+            Request::ExportKdbx { path, master_password, export_password } => {
+                let v = self.vault_ref()?;
+                v.check_password(&master_password).map_err(core_error)?;
+                if export_password.chars().count() < 12 {
+                    return Err(Reply::error(ErrorCode::Invalid, "the export password needs at least 12 characters"));
+                }
+                let path = std::path::PathBuf::from(path);
+                if !path.is_absolute() {
+                    return Err(Reply::error(ErrorCode::Invalid, "the export path must be absolute"));
+                }
+                let kdf = v.password_kdf().unwrap_or_default();
+                let mut bytes = zeroize::Zeroizing::new(Vec::new());
+                let r = aikotoba_core::export::export_kdbx(v, &mut *bytes, &export_password, kdf).map_err(core_error)?;
+                write_new_private_file(&path, &bytes)
+                    .map_err(|e| Reply::error(ErrorCode::Invalid, format!("cannot write {}: {e}", path.display())))?;
+                Ok(Reply::Exported { entries: r.entries, attachments: r.attachments })
+            }
             Request::Totp { query } => {
                 let v = self.vault_ref()?;
                 let e = v.find(&query).map_err(core_error)?;
@@ -885,4 +902,19 @@ impl Service {
         self.save()?;
         Ok(Reply::Saved { outcome: SaveOutcome::Added, id })
     }
+}
+
+/// Creates `path` (failing if it exists) readable only by this user, and writes `bytes`.
+fn write_new_private_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
 }

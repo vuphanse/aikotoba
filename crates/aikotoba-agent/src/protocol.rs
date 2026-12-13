@@ -93,6 +93,9 @@ pub enum Request {
     },
     Audit,
     ChangePassword { current_password: Secret, new_password: Secret },
+    /// Write every entry to a new KeePass (KDBX 4) file at `path` (absolute; must not exist),
+    /// encrypted with `export_password`. Needs the master password again.
+    ExportKdbx { path: String, master_password: Secret, export_password: Secret },
     Totp { query: String },
     AttachAdd { id: String, name: String, data_base64: String },
     AttachGet { id: String, attachment: String },
@@ -389,6 +392,7 @@ pub enum Reply {
     Copied { what: String, clear_after_seconds: u32 },
     Imported { added: usize, duplicates: usize, replaced: usize, empty: usize, conflicts: Vec<String> },
     Audit(AuditInfo),
+    Exported { entries: usize, attachments: usize },
     Totp { code: Secret, remaining_seconds: u64 },
     Attachment { name: String, data_base64: Secret },
     Pairings { paired: Vec<PairedInfo>, pending: Vec<PendingInfo> },

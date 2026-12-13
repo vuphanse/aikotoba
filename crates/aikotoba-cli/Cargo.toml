@@ -25,6 +25,7 @@ zeroize = "1.9.2"
 
 [dev-dependencies]
 assert_cmd = "2.2.2"
+keepass = "0.18.7"
 predicates = "3.1.4"
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519"] }
 tempfile = "3.27.0"

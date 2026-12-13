@@ -4,6 +4,7 @@
 //! - [`crypto`]: Argon2id key derivation and XChaCha20-Poly1305 sealing.
 //! - [`generator`]: unbiased random passwords, passphrases and PINs; [`rules`] for site rules.
 //! - [`import`]: Google Password Manager CSV import. [`audit`]: reused and weak passwords.
+//! - [`export`]: KeePass (KDBX 4) export.
 //! - [`matching`]: phishing-safe matching of a page URL to saved logins.
 //!
 //! The library has no network code and no UI.
@@ -11,6 +12,7 @@
 pub mod audit;
 pub mod crypto;
 pub mod error;
+pub mod export;
 pub mod format;
 pub mod generator;
 pub mod import;
