@@ -1,0 +1,25 @@
+[package]
+name = "aikotoba-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+description = "aiko: the aikotoba command-line vault"
+
+[[bin]]
+name = "aiko"
+path = "src/main.rs"
+
+[dependencies]
+aikotoba-core = { version = "0.1.0", path = "../aikotoba-core" }
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+dirs = "7.0.0"
+rpassword = "7.5.5"
+zeroize = "1.9.2"
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+predicates = "3.1.4"
+tempfile = "3.27.0"
