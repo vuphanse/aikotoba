@@ -1,97 +1,129 @@
 # aikotoba
 
-A small, local password vault written in Rust. It keeps passwords, API tokens
-and notes in one encrypted file on your computer. Nothing is sent over the
-network.
+A small, local password manager written in Rust. It keeps passwords, API
+tokens, SSH keys, TOTP codes and notes in one encrypted file on your Mac.
+Nothing is sent over the network.
 
-This is milestone 1: the `aiko` command-line vault. Google Password Manager
-import, clipboard copy, the menu-bar app and Chrome autofill come in later
-milestones (see the design doc, "aikotoba: design and build plan").
+- **`aiko`**: the command line.
+- **aikotoba.app**: a menu-bar app with quick search (⌘⇧Space), Touch ID
+  unlock, browser pairing and settings.
+- **Chrome extension**: autofill on login forms, strong passwords on signup
+  forms, and an offer to save what you type.
+- **Built-in SSH agent**: `ssh` and `git` use keys from the vault while it is
+  unlocked.
 
-## Build and install
+See [SECURITY.md](SECURITY.md) for what it protects against and how.
 
-You need Rust 1.89 or newer (`rustup update`).
+## Build
+
+You need Rust 1.89 or newer (`rustup update`) and the Xcode command line tools
+(`xcode-select --install`).
 
 ```sh
-cargo install --path crates/aikotoba-cli   # puts `aiko` in ~/.cargo/bin
-cargo test                                 # run the test suite
+cargo build --release
+cargo install --path crates/aikotoba-cli    # aiko, into ~/.cargo/bin
+cargo install --path crates/aikotoba-host   # aikotoba-host, the Chrome bridge, next to aiko
 ```
 
-## Use
+The menu-bar app can run straight from the build:
 
 ```sh
-aiko init                         # create the vault and show your 24-word recovery phrase
-aiko add GitHub --url https://github.com -u vu        # prompts for the password
-aiko add "AWS prod" --generate --length 32            # makes a strong password and prints it once
-aiko add "OpenAI key" --kind token --notes            # store an API token with notes
-aiko add "Wifi" --kind note                           # a secure note
-aiko list                         # all entries (no secrets shown)
-aiko list git                     # search titles, URLs and usernames
-aiko get github                   # print the password to stdout
-aiko get github --field username  # or url, notes, all
-aiko edit github --generate       # rotate to a new generated password
-aiko rm github                    # asks first; --yes to skip the question
-aiko gen --length 24 --no-symbols # just generate a password
-aiko passwd                       # change the master password
-aiko recover                      # use the recovery phrase to set a new master password
-aiko where                        # show where the vault file lives
+cargo run --release -p aikotoba-app
+```
+
+or as a proper `.app` in your Applications folder:
+
+```sh
+cargo install tauri-cli --version "^2" --locked
+cd crates/aikotoba-app && cargo tauri build
+cp -R ../../target/release/bundle/macos/aikotoba.app /Applications/
+```
+
+## Try every feature
+
+1. **Create the vault.** Run `aiko init`, or open the app, which asks for a
+   master password on first run. Write down the 24-word recovery phrase.
+2. **Import from Google.** In Google Password Manager, open Settings and choose
+   **Export passwords**. Then:
+   ```sh
+   aiko import google ~/Downloads/"Google Passwords.csv" --dry-run   # see what would happen
+   aiko import google ~/Downloads/"Google Passwords.csv" --delete-file
+   aiko audit                                                       # reused and weak passwords
+   ```
+   The app's settings screen can import the same file.
+3. **Use the menu-bar app.** Start it, press ⌘⇧Space, type part of a name,
+   press Return to copy the password (the clipboard clears after 30 seconds),
+   ⇧Return for the username, ⌘T for a 2FA code, → for details.
+4. **Turn on Touch ID.** `aiko touch-id on` (unlock with the password first).
+   Lock with `aiko lock`, then unlock from the app or with `aiko unlock` and
+   Touch ID. macOS asks once to let the unsigned build use its Keychain item.
+5. **Autofill in Chrome.**
+   - Open `chrome://extensions`, turn on **Developer mode**, choose **Load
+     unpacked** and pick the `extension` folder. Its id should be
+     `pfejnincklckmdnippbcoeccbepgaifh`.
+   - Run `aiko browser install-host` once.
+   - Click the aikotoba icon in Chrome and choose **Pair this browser**.
+     Approve the same 6-digit code in the app (it opens by itself) or with
+     `aiko browser approve CODE`.
+   - On a login page, click the key icon in the username or password field.
+     On a signup page, it offers a strong password that fits the site's rules.
+6. **Passwords and tokens from the command line.**
+   ```sh
+   aiko add GitHub --url https://github.com -u vu -g      # generate one that fits the site
+   aiko gen --passphrase                                  # or --pin 6, or --rules "minlength: 8; required: digit"
+   aiko copy github                                       # to the clipboard
+   aiko run -e OPENAI_API_KEY="OpenAI key" -- python app.py
+   aiko add AWS -u root --totp && aiko totp aws           # 2FA codes
+   aiko attach add aws ~/recovery-codes.txt               # small files
+   ```
+7. **SSH keys.**
+   ```sh
+   aiko ssh add ~/.ssh/id_ed25519
+   eval "$(aiko ssh env)"          # or add the printed line to ~/.zshrc
+   ssh-add -l && ssh -T git@github.com
+   ```
+8. **Export to KeePass.** `aiko export kdbx ~/Desktop/backup.kdbx` writes a
+   file that KeePassXC opens with the password you choose. Delete it when you
+   are done.
+9. **Settings.** `aiko settings --auto-lock 5 --clipboard 20`, or the app's
+   settings screen: auto-lock, clipboard timeout, the shortcut, and locking
+   when the Mac sleeps or the screen locks.
+
+## Command reference
+
+```sh
+aiko init [--calibrate 1000]     # create the vault; --calibrate tunes Argon2 to about 1 s on this Mac
+aiko unlock | lock | status      # the background agent holds the unlocked vault
+aiko list [QUERY] | get QUERY [-f username|url|notes|totp|all] | edit QUERY | rm QUERY
+aiko passwd | recover | where
+aiko browser list | approve CODE | deny CODE | remove ID | install-host
+aiko agent [start|stop]
 ```
 
 Entries can be named by title, any search word that matches one entry, or the
-first few characters of the id that `aiko list` shows.
+first characters of the id that `aiko list` shows.
 
-The vault lives at `~/Library/Application Support/aikotoba/vault.aiko` on a Mac
-(`~/.local/share/aikotoba/vault.aiko` on Linux). Use `--vault PATH` or the
-`AIKOTOBA_VAULT` environment variable to pick another file. Every save keeps the
-previous file in a `backups/` folder beside the vault (the last 20).
+The vault lives at `~/Library/Application Support/aikotoba/vault.aiko`
+(`~/.local/share/aikotoba/vault.aiko` on Linux). Use `--vault PATH` or
+`AIKOTOBA_VAULT` for another file. Every save keeps the previous version in
+`backups/` beside the vault (the last 20).
 
-Passwords are read from the terminal without echo. When stdin is not a terminal,
-each prompt reads one line from stdin, which is how the tests drive it. Avoid
-piping your real master password from a shell history or file.
+## Develop
 
-## Security design
-
-- **Key derivation:** your master password goes through Argon2id (256 MiB, 3
-  passes, 4 lanes by default; `aiko init` refuses anything below the OWASP
-  minimum of 19 MiB and 2 passes). Unlocking takes well under a second.
-- **Key slots:** the vault is encrypted with a random 256-bit key. That key is
-  wrapped twice: once by the password-derived key and once by the 256-bit
-  recovery key behind your 24-word BIP39 phrase. Changing the master password
-  only re-wraps the key.
-- **Encryption:** XChaCha20-Poly1305 with a fresh random 192-bit nonce on every
-  save. The file header (magic, version, key slots) is authenticated as
-  associated data, and the body is raw nonce plus ciphertext, so changing any
-  single byte of the file makes it refuse to open (there is a test that flips
-  every byte).
-- **Secrets stay sealed in memory:** each password and note is sealed again on
-  its own inside the vault, so `list` and searches never decrypt secrets. Only
-  `get` and `edit` open the one field they need. Keys and revealed secrets live
-  in buffers that are wiped when dropped (`zeroize`).
-- **Safe saves:** write to a temporary file, fsync, rename over the old file,
-  fsync the folder. The vault and its folder are private to your user (0600 and
-  0700). A lock file stops two `aiko` processes from writing at once.
-- **Password generator:** uses the operating system's random source with
-  rejection sampling (no modulo bias). The default is 20 characters from
-  letters, digits and symbols, about 130 bits, with every chosen character class
-  guaranteed.
-
-Not done yet: memory locking (mlock) and turning off core dumps, KDF
-calibration to your Mac's speed, and clipboard copy with auto-clear.
-
-## Layout
-
-```
-crates/aikotoba-core   the vault library: crypto, file format, entries, generator
-crates/aikotoba-cli    the `aiko` command
+```sh
+cargo test                                         # Rust tests
+cargo clippy --workspace --all-targets -- -D warnings
+(cd extension && node --test test/)                # extension
+(cd crates/aikotoba-app/ui && node --test test/)   # app screens
+cargo audit && cargo deny check                    # dependency checks
 ```
 
-## File format (v1)
+`fuzz/` holds libFuzzer targets; see its README.
 
-```
-"AIKOTOBA" | version u16 LE | header length u32 LE | header (CBOR: key slots)
-           | body nonce (24 bytes) | body ciphertext + 16-byte tag
-```
-
-The body decrypts to a CBOR list of entries whose secret and notes fields are
-each sealed separately with the associated data
-`aikotoba/v1/entry/{id}/{field}`.
+| Crate | What it is |
+|---|---|
+| `aikotoba-core` | Vault format, encryption, search, generator, import and export |
+| `aikotoba-agent` | The service that holds the unlocked vault, its socket protocol, the SSH agent, Touch ID and the clipboard |
+| `aikotoba-cli` | `aiko` |
+| `aikotoba-host` | Chrome native messaging host |
+| `aikotoba-app` | Tauri menu-bar app (screens in `ui/`) |

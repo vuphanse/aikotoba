@@ -312,6 +312,7 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('focus', () => {
   refreshStatus();
+  if (current && current.view.refresh) current.view.refresh();
   if (current && current.view.focus && document.activeElement === document.body) current.view.focus();
 });
 

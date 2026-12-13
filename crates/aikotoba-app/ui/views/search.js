@@ -162,6 +162,10 @@ export function searchView(ctx, params = {}) {
       input.select();
     },
     onKey,
+    /** Called when the window comes back, so entries added elsewhere show up. */
+    refresh() {
+      return model.refresh({ keepSelection: true });
+    },
     /** Called by the app when the shortcut opens quick search again. */
     reset() {
       input.value = '';

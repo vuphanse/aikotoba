@@ -1,0 +1,45 @@
+[package]
+name = "aikotoba-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+aikotoba-core = { path = "../crates/aikotoba-core" }
+aikotoba-agent = { path = "../crates/aikotoba-agent" }
+serde_json = "1"
+
+# Kept out of the main workspace: it needs nightly Rust and cargo-fuzz.
+[workspace]
+
+[[bin]]
+name = "vault_file"
+path = "fuzz_targets/vault_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "google_csv"
+path = "fuzz_targets/google_csv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "site_rules"
+path = "fuzz_targets/site_rules.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "agent_request"
+path = "fuzz_targets/agent_request.rs"
+test = false
+doc = false
+bench = false
