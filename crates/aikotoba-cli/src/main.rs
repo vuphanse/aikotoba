@@ -345,6 +345,7 @@ fn cmd_add(path: &Path, args: AddArgs) -> Result<()> {
         }
         EntryKind::Login => Some(read_new_secret("Password for the entry: ", 1)?),
         EntryKind::Token => Some(read_new_secret("Token: ", 1)?),
+        EntryKind::SshKey => Some(read_new_secret("Private key: ", 1)?),
     };
     let notes = if kind == EntryKind::Note || args.notes {
         let n = read_notes()?;
@@ -364,6 +365,7 @@ fn cmd_add(path: &Path, args: AddArgs) -> Result<()> {
         username: args.username,
         secret,
         notes,
+        ..Default::default()
     })?;
     vault.save()?;
     eprintln!("Added \"{title}\" ({}).", &id[..8]);
@@ -482,6 +484,7 @@ fn cmd_edit(path: &Path, args: EditArgs) -> Result<()> {
         username: optional(args.username),
         secret,
         notes,
+        ..Default::default()
     };
     if changes.title.is_none()
         && changes.url.is_none()

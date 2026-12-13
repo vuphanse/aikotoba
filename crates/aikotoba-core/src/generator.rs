@@ -94,7 +94,7 @@ impl GeneratorOptions {
 }
 
 /// A uniformly random index in `0..n`, without modulo bias.
-fn uniform_index(n: usize) -> Result<usize> {
+pub(crate) fn uniform_index(n: usize) -> Result<usize> {
     debug_assert!(n > 0 && n <= u32::MAX as usize);
     let n = n as u64;
     let limit = (1u64 << 32) / n * n;
@@ -127,6 +127,80 @@ pub fn generate_password(opts: &GeneratorOptions) -> Result<Zeroizing<String>> {
             return Ok(out);
         }
     }
+}
+
+
+/// Options for a passphrase made of random words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PassphraseOptions {
+    pub words: usize,
+    pub separator: String,
+    /// Capitalize the first letter of each word.
+    pub capitalize: bool,
+    /// Append one random digit to one random word.
+    pub add_digit: bool,
+}
+
+impl Default for PassphraseOptions {
+    fn default() -> Self {
+        Self { words: 6, separator: "-".into(), capitalize: false, add_digit: false }
+    }
+}
+
+/// Words come from the BIP39 English list: 2048 common words, 11 bits each.
+const WORD_BITS: f64 = 11.0;
+
+impl PassphraseOptions {
+    pub fn entropy_bits(&self) -> f64 {
+        let digit = if self.add_digit {
+            (10.0 * self.words as f64).log2()
+        } else {
+            0.0
+        };
+        self.words as f64 * WORD_BITS + digit
+    }
+}
+
+/// Generate a passphrase such as `motor-garden-nearly-ocean-tired-salad` (66 bits).
+pub fn generate_passphrase(opts: &PassphraseOptions) -> Result<Zeroizing<String>> {
+    if !(3..=20).contains(&opts.words) {
+        return Err(Error::Generator("use between 3 and 20 words".into()));
+    }
+    let list = bip39::Language::English.word_list();
+    let mut words: Vec<Zeroizing<String>> = Vec::with_capacity(opts.words);
+    for _ in 0..opts.words {
+        let mut w = Zeroizing::new(list[uniform_index(list.len())?].to_string());
+        if opts.capitalize {
+            let first = w[..1].to_ascii_uppercase();
+            w.replace_range(..1, &first);
+        }
+        words.push(w);
+    }
+    if opts.add_digit {
+        let i = uniform_index(words.len())?;
+        let d = uniform_index(10)?;
+        words[i].push(char::from(b'0' + d as u8));
+    }
+    let mut out = Zeroizing::new(String::new());
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 {
+            out.push_str(&opts.separator);
+        }
+        out.push_str(w);
+    }
+    Ok(out)
+}
+
+/// Generate a numeric PIN of `length` digits (4 to 32).
+pub fn generate_pin(length: usize) -> Result<Zeroizing<String>> {
+    if !(4..=32).contains(&length) {
+        return Err(Error::Generator("PINs must be 4 to 32 digits".into()));
+    }
+    let mut out = Zeroizing::new(String::with_capacity(length));
+    for _ in 0..length {
+        out.push(char::from(b'0' + uniform_index(10)? as u8));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -192,5 +266,24 @@ mod tests {
         for c in counts {
             assert!((9_000..11_000).contains(&c), "{counts:?}");
         }
+    }
+
+    #[test]
+    fn passphrases_and_pins() {
+        let p = generate_passphrase(&PassphraseOptions::default()).unwrap();
+        let words: Vec<&str> = p.split('-').collect();
+        assert_eq!(words.len(), 6);
+        let list = bip39::Language::English.word_list();
+        assert!(words.iter().all(|w| list.contains(w)));
+        assert_eq!(PassphraseOptions::default().entropy_bits(), 66.0);
+        let fancy = PassphraseOptions { words: 4, separator: " ".into(), capitalize: true, add_digit: true };
+        let p = generate_passphrase(&fancy).unwrap();
+        assert_eq!(p.split(' ').count(), 4);
+        assert!(p.split(' ').all(|w| w.chars().next().unwrap().is_ascii_uppercase()));
+        assert_eq!(p.chars().filter(|c| c.is_ascii_digit()).count(), 1);
+        assert!(generate_passphrase(&PassphraseOptions { words: 2, ..Default::default() }).is_err());
+        let pin = generate_pin(6).unwrap();
+        assert!(pin.len() == 6 && pin.chars().all(|c| c.is_ascii_digit()));
+        assert!(generate_pin(3).is_err());
     }
 }

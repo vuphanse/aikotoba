@@ -9,12 +9,19 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{self, KdfParams, Key, Sealed, KEY_LEN};
 use crate::error::{Error, Result};
-use crate::format::{self, Header, KeySlot, SLOT_PASSWORD_AAD, SLOT_RECOVERY_AAD};
-use crate::model::{Entry, EntryUpdate, NewEntry, Payload, SCHEMA_VERSION};
+use crate::format::{self, device_slot_aad, Header, KeySlot, SLOT_PASSWORD_AAD, SLOT_RECOVERY_AAD};
+use crate::import::{ConflictPolicy, ImportReport, ImportedLogin};
+use crate::matching::{Match, Site};
+use crate::model::{Attachment, Entry, EntryKind, EntryUpdate, NewEntry, Payload, SCHEMA_VERSION};
 use crate::store::{self, VaultLock};
 
 /// How many previous versions of the vault file to keep in `backups/`.
 pub const BACKUPS_TO_KEEP: usize = 20;
+
+/// Largest single attachment.
+pub const MAX_ATTACHMENT_BYTES: usize = 1 << 20;
+/// Largest total of all attachments in a vault, so the vault stays quick to open.
+pub const MAX_TOTAL_ATTACHMENT_BYTES: u64 = 32 << 20;
 
 /// The 24-word recovery phrase shown once when a vault is created.
 pub struct RecoveryPhrase(Zeroizing<String>);
@@ -261,6 +268,10 @@ impl Vault {
             Some(n) => Some(self.seal_field(&id, "notes", n)?),
             None => None,
         };
+        let totp = match &new.totp {
+            Some(n) => Some(self.seal_field(&id, "totp", n)?),
+            None => None,
+        };
         self.entries.push(Entry {
             id: id.clone(),
             kind: new.kind,
@@ -271,6 +282,9 @@ impl Vault {
             notes,
             created: t,
             updated: t,
+            totp,
+            attachments: Vec::new(),
+            public_key: new.public_key,
         });
         Ok(id)
     }
@@ -348,6 +362,11 @@ impl Vault {
         self.open_field(&entry.id, "notes", &entry.notes)
     }
 
+    /// Decrypt an entry's TOTP secret.
+    pub fn reveal_totp(&self, entry: &Entry) -> Result<Option<Zeroizing<String>>> {
+        self.open_field(&entry.id, "totp", &entry.totp)
+    }
+
     /// Change an entry (not saved until [`Vault::save`]).
     pub fn update(&mut self, id: &str, changes: EntryUpdate) -> Result<()> {
         let idx = self.index_of(id)?;
@@ -361,7 +380,18 @@ impl Vault {
             Some(None) => Some(None),
             None => None,
         };
+        let totp = match &changes.totp {
+            Some(Some(n)) => Some(Some(self.seal_field(id, "totp", n)?)),
+            Some(None) => Some(None),
+            None => None,
+        };
         let e = &mut self.entries[idx];
+        if let Some(t) = totp {
+            e.totp = t;
+        }
+        if let Some(p) = changes.public_key {
+            e.public_key = p;
+        }
         if let Some(t) = changes.title {
             e.title = t;
         }
@@ -385,5 +415,259 @@ impl Vault {
     pub fn remove(&mut self, id: &str) -> Result<Entry> {
         let idx = self.index_of(id)?;
         Ok(self.entries.remove(idx))
+    }
+
+    // ----- device (Touch ID) slots -----
+
+    /// Add a slot that unlocks with `device_key`, a random key the device keeps (on a Mac,
+    /// in the Keychain behind Touch ID). Returns the slot id. Saves immediately.
+    pub fn add_device_slot(&mut self, device_key: &[u8; KEY_LEN]) -> Result<String> {
+        let id = new_id()?;
+        let wrapped = crypto::seal(device_key, &device_slot_aad(&id), self.key.as_ref())?;
+        self.header.slots.push(KeySlot::Device { id: id.clone(), wrapped });
+        self.save()?;
+        Ok(id)
+    }
+
+    /// Ids of the device slots in this vault.
+    pub fn device_slot_ids(&self) -> Vec<String> {
+        self.header
+            .slots
+            .iter()
+            .filter_map(|s| match s {
+                KeySlot::Device { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Remove a device slot (or all of them with `None`). Saves immediately.
+    pub fn remove_device_slots(&mut self, id: Option<&str>) -> Result<usize> {
+        let before = self.header.slots.len();
+        self.header.slots.retain(|s| match s {
+            KeySlot::Device { id: sid, .. } => id.is_some_and(|i| i != sid),
+            _ => true,
+        });
+        let removed = before - self.header.slots.len();
+        if removed > 0 {
+            self.save()?;
+        }
+        Ok(removed)
+    }
+
+    /// Ids of the device slots in a vault file, read without unlocking it.
+    pub fn device_slots_in(path: &Path) -> Result<Vec<String>> {
+        let bytes = fs::read(path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Error::VaultNotFound(path.to_path_buf()),
+            _ => e.into(),
+        })?;
+        Ok(format::parse(&bytes)?
+            .header
+            .slots
+            .iter()
+            .filter_map(|s| match s {
+                KeySlot::Device { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect())
+    }
+
+    /// Open the vault with a device key.
+    pub fn unlock_with_device_key(path: &Path, id: &str, device_key: &[u8; KEY_LEN]) -> Result<Vault> {
+        let (lock, parsed) = Self::read(path)?;
+        let wrapped = parsed
+            .header
+            .slots
+            .iter()
+            .find_map(|s| match s {
+                KeySlot::Device { id: sid, wrapped } if sid == id => Some(wrapped.clone()),
+                _ => None,
+            })
+            .ok_or_else(|| Error::Invalid("this device is no longer set up to unlock the vault".into()))?;
+        let raw = crypto::open(device_key, &device_slot_aad(id), &wrapped)
+            .map_err(|_| Error::WrongPassword)?;
+        let key = crypto::key_from_bytes(&raw)?;
+        Self::finish_open(path, lock, parsed, key)
+    }
+
+    // ----- attachments -----
+
+    /// Attach a small file to an entry (not saved until [`Vault::save`]). Returns its id.
+    pub fn add_attachment(&mut self, entry_id: &str, name: &str, bytes: &[u8]) -> Result<String> {
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            return Err(Error::Invalid(format!(
+                "attachments are limited to {} KiB",
+                MAX_ATTACHMENT_BYTES / 1024
+            )));
+        }
+        let total: u64 = self.entries.iter().flat_map(|e| &e.attachments).map(|a| a.size).sum();
+        if total + bytes.len() as u64 > MAX_TOTAL_ATTACHMENT_BYTES {
+            return Err(Error::Invalid("the vault's attachment space (32 MiB) is full".into()));
+        }
+        let name = std::path::Path::new(name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("attachment")
+            .to_owned();
+        let idx = self.index_of(entry_id)?;
+        let att_id = new_id()?;
+        let data = crypto::seal(
+            &self.key,
+            &field_aad(entry_id, &format!("attachment/{att_id}")),
+            bytes,
+        )?;
+        let e = &mut self.entries[idx];
+        e.attachments.push(Attachment { id: att_id.clone(), name, size: bytes.len() as u64, data });
+        e.updated = now();
+        Ok(att_id)
+    }
+
+    /// Find an attachment by id prefix or exact name.
+    pub fn find_attachment<'a>(&self, entry: &'a Entry, query: &str) -> Result<&'a Attachment> {
+        let hits: Vec<&Attachment> = entry
+            .attachments
+            .iter()
+            .filter(|a| a.name == query || (query.len() >= 4 && a.id.starts_with(query)))
+            .collect();
+        match hits.len() {
+            1 => Ok(hits[0]),
+            0 => Err(Error::NoMatch(query.to_owned())),
+            _ => Err(Error::Ambiguous {
+                query: query.to_owned(),
+                candidates: hits.iter().map(|a| format!("{}  {}", &a.id[..8], a.name)).collect(),
+            }),
+        }
+    }
+
+    /// Decrypt an attachment.
+    pub fn read_attachment(&self, entry: &Entry, attachment: &Attachment) -> Result<Zeroizing<Vec<u8>>> {
+        crypto::open(
+            &self.key,
+            &field_aad(&entry.id, &format!("attachment/{}", attachment.id)),
+            &attachment.data,
+        )
+        .map_err(|_| Error::Corrupt(format!("attachment {} failed authentication", attachment.name)))
+    }
+
+    /// Remove an attachment (not saved until [`Vault::save`]).
+    pub fn remove_attachment(&mut self, entry_id: &str, attachment_id: &str) -> Result<()> {
+        let idx = self.index_of(entry_id)?;
+        let e = &mut self.entries[idx];
+        let before = e.attachments.len();
+        e.attachments.retain(|a| a.id != attachment_id);
+        if e.attachments.len() == before {
+            return Err(Error::UnknownId(attachment_id.to_owned()));
+        }
+        e.updated = now();
+        Ok(())
+    }
+
+    // ----- autofill -----
+
+    /// Logins that may be filled on `page_url`, best match first. Lookalike domains and
+    /// http pages for https logins never match.
+    pub fn logins_for_url(&self, page_url: &str) -> Vec<(&Entry, Match)> {
+        let Some(page) = Site::parse(page_url) else {
+            return Vec::new();
+        };
+        let mut hits: Vec<(&Entry, Match)> = self
+            .entries
+            .iter()
+            .filter(|e| e.kind == EntryKind::Login)
+            .filter_map(|e| {
+                let saved = Site::parse(e.url.as_deref()?)?;
+                page.matches(&saved).map(|m| (e, m))
+            })
+            .collect();
+        hits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.title.to_lowercase().cmp(&b.0.title.to_lowercase())));
+        hits
+    }
+
+    // ----- import -----
+
+    /// Add imported logins, skipping exact duplicates and handling conflicts by `policy`
+    /// (not saved until [`Vault::save`]).
+    pub fn import(&mut self, logins: Vec<ImportedLogin>, policy: ConflictPolicy) -> Result<ImportReport> {
+        let mut report = ImportReport::default();
+        let key_of = |url: Option<&str>, user: Option<&str>| -> String {
+            let site = url
+                .and_then(Site::parse)
+                .map(|s| s.host)
+                .unwrap_or_else(|| url.unwrap_or("").to_lowercase());
+            format!("{site}\u{0}{}", user.unwrap_or("").to_lowercase())
+        };
+        for login in logins {
+            if login.password.is_empty() {
+                report.empty += 1;
+                continue;
+            }
+            let k = key_of(login.url.as_deref(), login.username.as_deref());
+            let existing: Vec<String> = self
+                .entries
+                .iter()
+                .filter(|e| e.kind == EntryKind::Login && key_of(e.url.as_deref(), e.username.as_deref()) == k)
+                .map(|e| e.id.clone())
+                .collect();
+            let mut same = None;
+            for id in &existing {
+                let e = &self.entries[self.index_of(id)?];
+                if self.reveal_secret(e)?.as_deref().map(|s| s.as_str()) == Some(login.password.as_str()) {
+                    same = Some(id.clone());
+                    break;
+                }
+            }
+            if same.is_some() {
+                report.duplicates += 1;
+                continue;
+            }
+            if let Some(first) = existing.first() {
+                let label = {
+                    let e = &self.entries[self.index_of(first)?];
+                    match &e.username {
+                        Some(u) => format!("{} ({u})", e.title),
+                        None => e.title.clone(),
+                    }
+                };
+                match policy {
+                    ConflictPolicy::Skip => {
+                        report.conflicts.push(label);
+                        continue;
+                    }
+                    ConflictPolicy::Replace => {
+                        self.update(
+                            first,
+                            EntryUpdate { secret: Some(Some(login.password)), ..Default::default() },
+                        )?;
+                        report.replaced += 1;
+                        continue;
+                    }
+                    ConflictPolicy::KeepBoth => {
+                        report.conflicts.push(label);
+                        self.add(NewEntry {
+                            kind: EntryKind::Login,
+                            title: format!("{} (imported)", login.title),
+                            url: login.url,
+                            username: login.username,
+                            secret: Some(login.password),
+                            notes: login.notes,
+                            ..Default::default()
+                        })?;
+                        report.added += 1;
+                        continue;
+                    }
+                }
+            }
+            self.add(NewEntry {
+                kind: EntryKind::Login,
+                title: login.title,
+                url: login.url,
+                username: login.username,
+                secret: Some(login.password),
+                notes: login.notes,
+                ..Default::default()
+            })?;
+            report.added += 1;
+        }
+        Ok(report)
     }
 }

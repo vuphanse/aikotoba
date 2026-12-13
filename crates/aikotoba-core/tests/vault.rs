@@ -23,6 +23,7 @@ fn login(title: &str, user: &str, pw: &str) -> NewEntry {
         username: Some(user.into()),
         secret: z(pw),
         notes: None,
+        ..Default::default()
     }
 }
 
@@ -295,6 +296,7 @@ proptest! {
                 username: user.clone(),
                 secret: z(secret),
                 notes: notes.as_deref().and_then(z),
+                ..Default::default()
             }).unwrap());
         }
         v.save().unwrap();

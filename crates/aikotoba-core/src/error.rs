@@ -38,6 +38,10 @@ pub enum Error {
     Random(String),
     #[error("invalid password generator options: {0}")]
     Generator(String),
+    /// Bad input from the caller (a file to import, a size limit, an option).
+    #[error("{0}")]
+    Invalid(String),
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

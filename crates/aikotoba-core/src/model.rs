@@ -18,6 +18,8 @@ pub enum EntryKind {
     Token,
     /// A free-text secure note (stored in the notes field).
     Note,
+    /// An SSH private key in OpenSSH format (the secret), served by the SSH agent.
+    SshKey,
 }
 
 impl EntryKind {
@@ -26,6 +28,7 @@ impl EntryKind {
             EntryKind::Login => "login",
             EntryKind::Token => "token",
             EntryKind::Note => "note",
+            EntryKind::SshKey => "ssh",
         }
     }
 }
@@ -48,6 +51,26 @@ pub struct Entry {
     pub created: u64,
     /// Unix seconds.
     pub updated: u64,
+    /// A TOTP secret as an `otpauth://` URI or base32 key, sealed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totp: Option<Sealed>,
+    /// Small files, each sealed on its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+    /// For SSH keys: the public key in OpenSSH format, so the agent can list keys without
+    /// decrypting them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_key: Option<String>,
+}
+
+/// A small file stored with an entry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    /// 16 random hex characters.
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    pub data: Sealed,
 }
 
 impl Entry {
@@ -75,6 +98,8 @@ pub struct NewEntry {
     pub username: Option<String>,
     pub secret: Option<Zeroizing<String>>,
     pub notes: Option<Zeroizing<String>>,
+    pub totp: Option<Zeroizing<String>>,
+    pub public_key: Option<String>,
 }
 
 /// Changes to an entry. `None` leaves a field as it is; `Some(None)` clears an optional field.
@@ -85,4 +110,6 @@ pub struct EntryUpdate {
     pub username: Option<Option<String>>,
     pub secret: Option<Option<Zeroizing<String>>>,
     pub notes: Option<Option<Zeroizing<String>>>,
+    pub totp: Option<Option<Zeroizing<String>>>,
+    pub public_key: Option<Option<String>>,
 }

@@ -33,6 +33,9 @@ pub enum KeySlot {
     },
     /// Key-encryption key = the 256-bit entropy behind the 24-word recovery phrase.
     Recovery { wrapped: Sealed },
+    /// Key-encryption key = a random 256-bit key kept by this device (on a Mac, in the
+    /// Keychain behind Touch ID). `id` names the device's key.
+    Device { id: String, wrapped: Sealed },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +46,11 @@ pub struct Header {
 /// AAD used when wrapping the vault key in each kind of slot.
 pub const SLOT_PASSWORD_AAD: &[u8] = b"aikotoba/v1/slot/password";
 pub const SLOT_RECOVERY_AAD: &[u8] = b"aikotoba/v1/slot/recovery";
+
+/// AAD for a device slot, bound to the slot's id.
+pub fn device_slot_aad(id: &str) -> Vec<u8> {
+    format!("aikotoba/v1/slot/device/{id}").into_bytes()
+}
 
 /// Serialize the magic, version and header. These bytes are also the body's AAD.
 pub fn encode_prefix(header: &Header) -> Result<Vec<u8>> {
