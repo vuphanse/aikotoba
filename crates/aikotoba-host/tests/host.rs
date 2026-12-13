@@ -118,3 +118,14 @@ fn refuses_to_run_without_an_extension_origin() {
     let status = Command::new(env!("CARGO_BIN_EXE_aikotoba-host")).arg("https://example.com").stdin(Stdio::null()).status().unwrap();
     assert!(!status.success());
 }
+
+#[test]
+fn refuses_other_extensions() {
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_aikotoba-host"))
+        .arg("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/")
+        .env("HOME", std::env::temp_dir().join("aikotoba-no-home"))
+        .stdin(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(2));
+}

@@ -80,6 +80,16 @@ impl KdfParams {
     };
 
     /// OWASP's minimum for Argon2id (19 MiB, 2 passes, 1 lane). The CLI refuses anything weaker.
+    /// The largest settings aikotoba will run: 4 GiB, 32 passes, 64 lanes.
+    pub const MAXIMUM: Self = Self { memory_kib: 4 * 1024 * 1024, iterations: 32, parallelism: 64 };
+
+    /// Whether these settings are small enough to run (see [`KdfParams::MAXIMUM`]).
+    pub fn within_limits(&self) -> bool {
+        self.memory_kib <= Self::MAXIMUM.memory_kib
+            && (1..=Self::MAXIMUM.iterations).contains(&self.iterations)
+            && (1..=Self::MAXIMUM.parallelism).contains(&self.parallelism)
+    }
+
     pub const OWASP_MINIMUM: Self = Self {
         memory_kib: 19 * 1024,
         iterations: 2,
@@ -116,6 +126,11 @@ pub fn random_key() -> Result<Key> {
 
 /// Derive a 256-bit key from a password with Argon2id.
 pub fn derive_key(password: &[u8], salt: &[u8; SALT_LEN], kdf: &KdfParams) -> Result<Key> {
+    // The settings come from the file header, which is only authenticated after this key is
+    // derived; refuse values that would hang or exhaust memory before we can tell.
+    if !kdf.within_limits() {
+        return Err(Error::Corrupt("the key derivation settings are out of range".into()));
+    }
     let params = Params::new(
         kdf.memory_kib,
         kdf.iterations,
@@ -219,6 +234,20 @@ mod tests {
         let b = seal(&key, b"", b"same").unwrap();
         assert_ne!(a.nonce, b.nonce);
         assert_ne!(a.ciphertext, b.ciphertext);
+    }
+
+    #[test]
+    fn derive_key_refuses_settings_from_a_tampered_header() {
+        let salt = [7u8; SALT_LEN];
+        for kdf in [
+            KdfParams { memory_kib: 64, iterations: 200_000, parallelism: 1 },
+            KdfParams { memory_kib: u32::MAX, iterations: 1, parallelism: 1 },
+            KdfParams { memory_kib: 64, iterations: 1, parallelism: 0 },
+            KdfParams { memory_kib: 64, iterations: 0, parallelism: 1 },
+        ] {
+            assert!(matches!(derive_key(b"pw", &salt, &kdf), Err(Error::Corrupt(_))), "{kdf:?}");
+        }
+        assert!(KdfParams::DEFAULT.within_limits());
     }
 
     #[test]

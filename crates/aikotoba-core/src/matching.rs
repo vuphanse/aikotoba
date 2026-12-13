@@ -15,6 +15,7 @@ pub struct Site {
     pub host: String,
     /// Registrable domain, or the whole host for IP addresses and single-label names.
     pub domain: String,
+    /// `None` for the scheme's default port (443 for https, 80 for http).
     pub port: Option<u16>,
 }
 
@@ -60,10 +61,11 @@ impl Site {
         if saved.scheme == "https" && self.scheme != "https" {
             return None;
         }
+        // Another port is another server, which may belong to someone else.
+        if saved.port != self.port {
+            return None;
+        }
         if self.host == saved.host {
-            if saved.port.is_some() && saved.port != self.port {
-                return None;
-            }
             return Some(Match::SameHost);
         }
         let is_ip = self.host.parse::<std::net::IpAddr>().is_ok();
@@ -109,7 +111,12 @@ mod tests {
         assert_eq!(m("http://192.168.1.1/", "http://192.168.1.1"), Some(Match::SameHost));
         assert_eq!(m("http://192.168.1.2/", "http://192.168.1.1"), None);
         assert_eq!(m("https://localhost:8443", "https://localhost:9000"), None);
-        assert_eq!(m("https://localhost:8443", "https://localhost"), Some(Match::SameHost));
+        assert_eq!(m("https://localhost:8443", "https://localhost:8443"), Some(Match::SameHost));
+        // A login saved without a port is for the default port only.
+        assert_eq!(m("https://localhost:8443", "https://localhost"), None);
+        assert_eq!(m("https://example.com:8443/login", "https://example.com"), None);
+        assert_eq!(m("https://www.example.com:8443/", "https://example.com"), None);
+        assert_eq!(m("https://example.com:443/", "https://example.com"), Some(Match::SameHost));
     }
 
     #[test]

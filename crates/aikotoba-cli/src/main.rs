@@ -720,6 +720,9 @@ fn cmd_init(path: &Path, args: InitArgs) -> Result<()> {
     if !kdf.meets_minimum() {
         bail!("Argon2id settings are below the OWASP minimum (19 MiB, 2 passes, 1 lane)");
     }
+    if !kdf.within_limits() {
+        bail!("Argon2id settings are above the maximum (4096 MiB, 32 passes, 64 lanes)");
+    }
     eprintln!("Creating a vault at {}", path.display());
     let password = read_new_secret(
         &format!("Choose a master password ({MIN_MASTER_LEN}+ characters): "),
@@ -1453,6 +1456,21 @@ fn install_host(host: Option<PathBuf>, extension_id: &str) -> Result<()> {
         let p = d.join(format!("{HOST_NAME}.json"));
         fs::write(&p, serde_json::to_vec_pretty(&manifest)?)?;
         eprintln!("Wrote {}", p.display());
+    }
+    if extension_id != aikotoba_agent::paths::EXTENSION_ID.trim() {
+        // Let the host accept this extension too.
+        if let Some(f) = aikotoba_agent::paths::extra_extension_ids_file() {
+            let mut ids = fs::read_to_string(&f).unwrap_or_default();
+            if !ids.lines().any(|l| l.trim() == extension_id) {
+                ids.push_str(extension_id);
+                ids.push('\n');
+                if let Some(d) = f.parent() {
+                    fs::create_dir_all(d)?;
+                }
+                fs::write(&f, ids)?;
+                eprintln!("Allowed extension {extension_id} in {}", f.display());
+            }
+        }
     }
     eprintln!("Restart Chrome if it was open.");
     Ok(())

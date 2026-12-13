@@ -93,8 +93,17 @@ fn read_json<T: Default + for<'de> Deserialize<'de>>(path: &Path) -> T {
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    use std::io::Write;
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;
+    let _ = fs::remove_file(&tmp);
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts.open(&tmp)?;
+    f.write_all(&serde_json::to_vec_pretty(value)?)?;
+    f.sync_all()?;
+    drop(f);
     fs::rename(tmp, path)
 }
 
@@ -527,8 +536,31 @@ impl Service {
         self.password_used_this_run = true;
         self.state.last_password_unlock = now();
         let _ = write_json(&paths::state_for(&self.vault_path), &self.state);
+        // Each password unlock replaces the Touch ID key, so a copy of the
+        // Keychain item taken earlier stops opening the vault.
+        if self.device.available() && self.device_slot().is_some() {
+            let _ = self.rotate_device_key();
+        }
         self.touch();
         Ok(Reply::Status(self.status()))
+    }
+
+    /// Put a fresh random device key in a new device slot and the Keychain,
+    /// removing the old ones. If storing fails, Touch ID is left off.
+    fn rotate_device_key(&mut self) -> Result<(), Reply> {
+        let key = Zeroizing::new(crypto::random_array::<32>().map_err(core_error)?);
+        let v = self.vault_mut()?;
+        let old = v.device_slot_ids();
+        v.remove_device_slots(None).map_err(core_error)?;
+        let id = v.add_device_slot(&key).map_err(core_error)?;
+        for o in old {
+            self.device.delete(&o);
+        }
+        if let Err(m) = self.device.store(&id, &key) {
+            let _ = self.vault_mut()?.remove_device_slots(Some(&id));
+            return Err(Reply::error(ErrorCode::Unavailable, m));
+        }
+        Ok(())
     }
 
     fn unlock_touch_id(&mut self) -> Result<Reply, Reply> {
@@ -541,6 +573,14 @@ impl Service {
             } else if self.device_slot().is_none() {
                 "Touch ID is not turned on for this vault"
             } else {
+                // Past the 14 days the Keychain copy of the key is removed, so it
+                // cannot be used outside aikotoba either. The next password
+                // unlock puts a fresh one back.
+                if now().saturating_sub(self.state.last_password_unlock) >= TOUCH_ID_MAX_AGE.as_secs() {
+                    if let Some(id) = self.device_slot() {
+                        self.device.delete(&id);
+                    }
+                }
                 "type the master password this time (needed after a restart and every 14 days)"
             };
             return Err(Reply::error(ErrorCode::Unavailable, why));
@@ -560,18 +600,7 @@ impl Service {
         if !self.device.available() {
             return Err(Reply::error(ErrorCode::Unavailable, "Touch ID is not available on this computer"));
         }
-        let key = Zeroizing::new(crypto::random_array::<32>().map_err(core_error)?);
-        let v = self.vault_mut()?;
-        let old = v.device_slot_ids();
-        v.remove_device_slots(None).map_err(core_error)?;
-        let id = v.add_device_slot(&key).map_err(core_error)?;
-        for o in old {
-            self.device.delete(&o);
-        }
-        if let Err(m) = self.device.store(&id, &key) {
-            let _ = self.vault_mut()?.remove_device_slots(Some(&id));
-            return Err(Reply::error(ErrorCode::Unavailable, m));
-        }
+        self.rotate_device_key()?;
         Ok(Reply::Status(self.status()))
     }
 

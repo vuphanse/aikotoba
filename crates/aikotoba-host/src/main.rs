@@ -115,9 +115,9 @@ impl Host {
 
 fn main() {
     aikotoba_agent::server::disable_core_dumps();
-    // Chrome passes the caller's origin first. Refuse anything that isn't an extension.
+    // Chrome passes the caller's origin first. Refuse anything but the aikotoba extension.
     let origin = std::env::args().nth(1).unwrap_or_default();
-    if !origin.starts_with("chrome-extension://") {
+    if !paths::extension_origin_allowed(&origin) {
         eprintln!("aikotoba-host is started by Chrome for the aikotoba extension; it is not meant to be run by hand.");
         std::process::exit(2);
     }

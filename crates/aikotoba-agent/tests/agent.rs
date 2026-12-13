@@ -137,9 +137,20 @@ fn touch_id_rules() {
     assert_eq!(err(s.handle(Request::UnlockWithTouchId)), ErrorCode::WrongPassword);
     *f.device.approve.lock().unwrap() = true;
 
-    // After 14 days the password is needed again.
+    // A password unlock replaces the Touch ID key.
+    let before: Vec<String> = f.device.keys.lock().unwrap().keys().cloned().collect();
+    ok(s.handle(Request::Unlock { password: Secret::new(MASTER) }));
+    let after: Vec<String> = f.device.keys.lock().unwrap().keys().cloned().collect();
+    assert_eq!(after.len(), 1);
+    assert_ne!(before, after, "device key rotates on password unlock");
+    ok(s.handle(Request::Lock));
+    ok(s.handle(Request::UnlockWithTouchId));
+    ok(s.handle(Request::Lock));
+
+    // After 14 days the password is needed again, and the Keychain copy is removed.
     s.backdate_password_unlock(15);
     assert_eq!(err(s.handle(Request::UnlockWithTouchId)), ErrorCode::Unavailable);
+    assert!(f.device.keys.lock().unwrap().is_empty(), "lapsed device key is deleted");
     drop(s);
 
     // After a restart the password is needed once, then Touch ID works again.

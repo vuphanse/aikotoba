@@ -15,6 +15,9 @@
     'com.vn', 'com.ph', 'co.th', 'com.pl', 'com.ua',
     'github.io', 'gitlab.io', 'herokuapp.com', 'vercel.app', 'netlify.app', 'pages.dev', 'web.app',
     'firebaseapp.com', 'appspot.com', 'blogspot.com', 'azurewebsites.net', 'cloudfront.net',
+    'workers.dev', 'myshopify.com', 'onrender.com', 'fly.dev', 'glitch.me', 'surge.sh',
+    'ngrok.io', 'ngrok-free.app', 'r2.dev', 'amplifyapp.com', 'azurestaticapps.net', 'wixsite.com',
+    'readthedocs.io', 'gitbook.io', 'notion.site', 'webflow.io', 'framer.app', 'replit.app',
   ]);
 
   /** The URL if it is an http or https URL, else null. */
@@ -33,17 +36,22 @@
     return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith('[');
   }
 
-  /** The registrable domain ("site") of a web URL, or null. */
+  /** The registrable domain ("site") of a web URL, with ":port" for a non-default port, or null. */
   function siteOf(url) {
     const u = parseWebUrl(url);
     if (!u) return null;
     const host = u.hostname.toLowerCase().replace(/\.$/, '');
-    if (!host || isIp(host)) return host || null;
+    if (!host) return null;
+    // Another port is another server, so another site (u.port is '' for the default port).
+    const port = u.port ? ':' + u.port : '';
+    if (isIp(host)) return host + port;
     const labels = host.split('.');
-    if (labels.length <= 2) return host;
+    if (labels.length <= 2) return host + port;
     const lastTwo = labels.slice(-2).join('.');
-    const take = MULTI.has(lastTwo) ? 3 : 2;
-    return labels.slice(-take).join('.');
+    let take = MULTI.has(lastTwo) ? 3 : 2;
+    // Buckets on Amazon S3: name.s3.amazonaws.com and name.s3.<region>.amazonaws.com.
+    if (lastTwo === 'amazonaws.com' && labels.includes('s3')) take = labels.length - labels.indexOf('s3') + 1;
+    return labels.slice(-Math.min(take, labels.length)).join('.') + port;
   }
 
   function sameSite(a, b) {
@@ -51,10 +59,10 @@
     return sa !== null && sa === siteOf(b);
   }
 
-  /** Host without a leading "www.", for display. */
+  /** Host without a leading "www.", with a non-default port, for display. */
   function displayHost(url) {
     const u = parseWebUrl(url);
-    return u ? u.hostname.replace(/^www\./, '') : '';
+    return u ? u.hostname.replace(/^www\./, '') + (u.port ? ':' + u.port : '') : '';
   }
 
   function isInsecure(url) {

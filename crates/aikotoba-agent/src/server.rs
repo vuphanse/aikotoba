@@ -65,6 +65,10 @@ fn my_uid() -> u32 {
 fn private_dir(dir: &Path) -> io::Result<()> {
     if !dir.exists() {
         fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    } else {
+        // This folder is aikotoba's own, so close it to others even if it existed.
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
 }

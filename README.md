@@ -57,6 +57,8 @@ cp -R ../../target/release/bundle/macos/aikotoba.app /Applications/
 4. **Turn on Touch ID.** `aiko touch-id on` (unlock with the password first).
    Lock with `aiko lock`, then unlock from the app or with `aiko unlock` and
    Touch ID. macOS asks once to let the unsigned build use its Keychain item.
+   Turning it on means your macOS login password also guards the Touch ID
+   key; SECURITY.md explains the trade-off.
 5. **Autofill in Chrome.**
    - Open `chrome://extensions`, turn on **Developer mode**, choose **Load
      unpacked** and pick the `extension` folder. Its id should be

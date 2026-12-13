@@ -13,11 +13,13 @@ what it does not, and how each part is built.
 2. **A website that tries to get a password for another site.** Autofill only
    offers logins whose saved address matches the page by registrable domain
    (using the public suffix list), never by a word in the title. A look-alike
-   domain gets nothing, each frame is matched by its own address, and nothing
-   is filled until you pick a login.
+   domain gets nothing, a different port gets nothing, each frame is matched by
+   its own address, and nothing is filled until you pick a login.
 3. **Another program on the same Mac talking to the browser bridge.** A browser
    has to be paired first: the extension shows a 6-digit code, and you approve
-   that code in the app or with `aiko browser approve`. The extension then holds
+   that code in the app or with `aiko browser approve`. The browser host only
+   answers the aikotoba extension's exact id (or ids you add with
+   `aiko browser install-host --extension-id`). The extension then holds
    a random 32-byte token; the vault stores only its SHA-256. Requests without a
    valid token get no secrets, and while the vault is locked the bridge says
    nothing about which browsers are paired.
@@ -30,6 +32,8 @@ what it does not, and how each part is built.
    copied to the clipboard is cleared after 30 seconds if it is still there.
    Core dumps are turned off, the vault key is locked in RAM (mlock) so it is
    not written to swap, and keys and revealed secrets are wiped when dropped.
+   SSH signing does not count as use, so a busy SSH session does not keep the
+   vault open.
 
 ## What it does not protect against
 
@@ -42,6 +46,15 @@ what it does not, and how each part is built.
   back door. Keep the phrase on paper somewhere safe.
 - **A compromised browser or extension store.** The extension is loaded
   unpacked from this repository; review changes before you reload it.
+- **A stolen disk plus your macOS login password, once Touch ID is on.** The
+  Touch ID key sits in the login Keychain, which is a file protected by your
+  macOS login password. Someone with both could read that key and open the
+  device slot without your master password. To keep this short-lived, the key
+  is replaced every time you type the master password and deleted from the
+  Keychain once 14 days pass without it. If that trade-off is not right for
+  you, leave Touch ID off (`aiko touch-id off`). A signed build could keep the
+  key in the Secure Enclave-backed data protection Keychain instead; that is
+  the planned fix.
 - **Unsigned builds.** Builds you make yourself are not code-signed, so macOS
   Keychain asks before it lets them read the Touch ID key, and Gatekeeper may
   ask before the app first opens.
@@ -50,13 +63,14 @@ what it does not, and how each part is built.
 
 | Part | Design |
 |---|---|
+| Key derivation | Argon2id, 256 MiB, 3 passes, 4 lanes by default (`aiko init --calibrate` tunes it). Settings below OWASP's minimum are refused at init, and settings above 4 GiB, 32 passes or 64 lanes are refused when a file is opened, so a tampered header cannot hang the agent |
 | Vault key | Random 256 bits, held in key slots: master password (Argon2id), recovery phrase (BIP39, 256 bits), and a device slot for Touch ID |
 | Encryption | XChaCha20-Poly1305, fresh 192-bit nonce on every save; the file header is authenticated |
 | Fields | Each password, note, TOTP secret and attachment is sealed again on its own, bound to its entry and field name, so lists and searches never decrypt secrets |
 | Saving | Temporary file, fsync, rename, fsync of the folder; the last 20 versions kept in `backups/` |
-| Touch ID | A random device key in the login Keychain, released only after Touch ID (LocalAuthentication). Touch ID works only if you typed the master password in the last 14 days and since the agent started |
+| Touch ID | A random device key in the login Keychain, released only after Touch ID (LocalAuthentication). Touch ID works only if you typed the master password in the last 14 days and since the agent started. Every password unlock replaces the device key, and after 14 days the Keychain copy is deleted |
 | Agent | One process holds the unlocked vault; the CLI, the app, the browser host and the SSH agent talk to it over a Unix socket next to the vault |
-| Browser bridge | Chrome native messaging (`com.aikotoba.host`), allowed only for the aikotoba extension's id; each message is size-limited |
+| Browser bridge | Chrome native messaging (`com.aikotoba.host`), allowed only for the aikotoba extension's id, and the host checks the caller's origin exactly; each message is size-limited |
 | SSH agent | Ed25519 and ECDSA (P-256, P-384) keys from the vault, served on `ssh-agent.sock` while the vault is unlocked. RSA keys are refused because the Rust RSA crate has an open timing advisory |
 | Generator | The OS random source with rejection sampling; site rules (Apple's `passwordrules` format) for sites with odd requirements |
 | KeePass export | KDBX 4 with Argon2id and its own password, written to a new file that only you can read |

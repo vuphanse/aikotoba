@@ -97,10 +97,9 @@ fn put_string(out: &mut Vec<u8>, s: &[u8]) {
 pub fn answer(service: &Arc<Mutex<Service>>, msg: &[u8]) -> Vec<u8> {
     let failure = vec![SSH_AGENT_FAILURE];
     let Some((&kind, body)) = msg.split_first() else { return failure };
-    let Ok(mut service) = service.lock() else { return failure };
-    if kind == SSH_AGENTC_SIGN_REQUEST {
-        service.touch();
-    }
+    // Signing does not count as use: a forwarded agent (ssh -A) must not keep the vault
+    // unlocked forever, so the vault still locks after the idle timeout.
+    let Ok(service) = service.lock() else { return failure };
     let Some(vault) = service.vault() else {
         // Locked: no identities, so ssh falls back to other keys or asks to unlock.
         return if kind == SSH_AGENTC_REQUEST_IDENTITIES { vec![SSH_AGENT_IDENTITIES_ANSWER, 0, 0, 0, 0] } else { failure };
