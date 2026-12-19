@@ -10,10 +10,12 @@
 //! Developer ID could instead keep the key in the data-protection Keychain with a
 //! biometry-bound access control, which ties the key itself to Touch ID.
 
+use std::cell::Cell;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
+use objc2::rc::autoreleasepool;
 use objc2::runtime::Bool;
 use objc2_foundation::{NSError, NSString};
 use objc2_local_authentication::{LAContext, LAPolicy};
@@ -23,12 +25,34 @@ use zeroize::Zeroizing;
 use crate::device::{DeviceKey, DeviceKeys};
 
 const SERVICE: &str = "aikotoba.touchid";
+/// Status is polled twice a second, and each probe is a round trip to coreauthd. Availability
+/// only changes when a Touch ID keyboard comes or goes, or biometry locks out, so a short
+/// delay in noticing is fine.
+const RECHECK_AFTER: Duration = Duration::from_secs(30);
 
-pub struct KeychainTouchId;
+pub struct KeychainTouchId {
+    probe: fn() -> bool,
+    last_check: Cell<Option<(Instant, bool)>>,
+}
 
 impl KeychainTouchId {
     pub fn new() -> Self {
-        KeychainTouchId
+        Self::with_probe(biometrics_available)
+    }
+
+    fn with_probe(probe: fn() -> bool) -> Self {
+        KeychainTouchId { probe, last_check: Cell::new(None) }
+    }
+
+    fn available_at(&self, now: Instant) -> bool {
+        if let Some((at, answer)) = self.last_check.get() {
+            if now.saturating_duration_since(at) < RECHECK_AFTER {
+                return answer;
+            }
+        }
+        let answer = (self.probe)();
+        self.last_check.set(Some((now, answer)));
+        answer
     }
 }
 
@@ -40,6 +64,12 @@ impl Default for KeychainTouchId {
 
 /// Ask for Touch ID. Blocks until the user answers (or two minutes pass).
 fn ask_touch_id(reason: &str) -> Result<(), String> {
+    // Callers run on plain Rust threads, which have no autorelease pool: without this one,
+    // every object LocalAuthentication autoreleases stays alive for the life of the thread.
+    autoreleasepool(|_| ask_touch_id_unpooled(reason))
+}
+
+fn ask_touch_id_unpooled(reason: &str) -> Result<(), String> {
     // SAFETY: plain Objective-C calls on objects we own; the reply block is Send-safe because
     // it only sends on a channel.
     unsafe {
@@ -72,14 +102,22 @@ fn ask_touch_id(reason: &str) -> Result<(), String> {
     }
 }
 
-impl DeviceKeys for KeychainTouchId {
-    fn available(&self) -> bool {
-        // SAFETY: see ask_touch_id.
+/// Ask LocalAuthentication right now whether biometric unlock is possible. Uncached.
+pub fn biometrics_available() -> bool {
+    // Pooled for the same reason as ask_touch_id.
+    autoreleasepool(|_| {
+        // SAFETY: see ask_touch_id_unpooled.
         unsafe {
             LAContext::new()
                 .canEvaluatePolicy_error(LAPolicy::DeviceOwnerAuthenticationWithBiometrics)
                 .is_ok()
         }
+    })
+}
+
+impl DeviceKeys for KeychainTouchId {
+    fn available(&self) -> bool {
+        self.available_at(Instant::now())
     }
 
     fn store(&mut self, slot_id: &str, key: &[u8; 32]) -> Result<(), String> {
@@ -103,5 +141,44 @@ impl DeviceKeys for KeychainTouchId {
 
     fn delete(&mut self, slot_id: &str) {
         let _ = passwords::delete_generic_password(SERVICE, slot_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::time::Instant;
+
+    use super::*;
+
+    thread_local! {
+        static PROBES: Cell<usize> = const { Cell::new(0) };
+        static ANSWER: Cell<bool> = const { Cell::new(true) };
+    }
+
+    fn fake_probe() -> bool {
+        PROBES.with(|p| p.set(p.get() + 1));
+        ANSWER.with(Cell::get)
+    }
+
+    #[test]
+    fn repeated_checks_within_the_window_probe_once() {
+        let t = KeychainTouchId::with_probe(fake_probe);
+        let start = Instant::now();
+        for i in 0..10 {
+            assert!(t.available_at(start + Duration::from_secs(i)));
+        }
+        assert_eq!(PROBES.with(Cell::get), 1);
+    }
+
+    #[test]
+    fn a_check_after_the_window_probes_again_and_sees_the_change() {
+        let t = KeychainTouchId::with_probe(fake_probe);
+        let start = Instant::now();
+        assert!(t.available_at(start));
+        ANSWER.with(|a| a.set(false));
+        assert!(t.available_at(start + RECHECK_AFTER - Duration::from_secs(1)));
+        assert!(!t.available_at(start + RECHECK_AFTER));
+        assert_eq!(PROBES.with(Cell::get), 2);
     }
 }
